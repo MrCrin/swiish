@@ -2535,7 +2535,7 @@ function PublicCardRoute({ view, isPublicLoading, error, data, settings, darkMod
     // Parse route to determine fetch strategy
     const pathParts = path.substring(1).split('/').filter(p => p);
     const isShortCode = pathParts.length === 1 && /^[a-zA-Z0-9]{7}$/.test(pathParts[0]) && pathParts[0] !== 'account';
-    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1];
+    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1] && !path.startsWith('/reset-password/') && !path.startsWith('/verify-email/');
     const isLegacy = pathParts.length === 1 && !isShortCode;
     
     // Mark this path as being fetched BEFORE calling fetch (prevents race conditions)
