@@ -43,6 +43,7 @@ RUN npm install --production
 COPY server.js .
 COPY matrix-url.js .
 COPY short-code.js .
+COPY email-validation.js .
 COPY database.json .
 COPY migrations/ ./migrations/
 
