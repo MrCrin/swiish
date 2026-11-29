@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Password Reset and Email Verification Pages**: `/forgot-password`, `/reset-password/:token` and `/verify-email/:token` now exist in the frontend, so the links sent by email no longer land on a 404 card page. The login page links to the forgot-password form, and a new `/account` page provides a change-password form and email verification status with a resend action. Resolves #59.
+
 ## [0.8.0] - 2026-11-21
 
 ### Added

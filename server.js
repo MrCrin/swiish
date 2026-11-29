@@ -3640,7 +3640,10 @@ app.get('/api/auth/verify-email/:token', publicReadLimiter, [
         return res.status(400).json({ error: 'Invalid or expired verification token' });
       }
       if (verificationToken.verified_at) {
-        return res.status(400).json({ error: 'Email has already been verified' });
+        // Verification links are commonly opened more than once (refreshes, link
+        // scanners, or StrictMode double effects). Treat that as success so the
+        // landing page does not show an error for an already-verified address.
+        return res.json({ success: true, message: 'Email is already verified' });
       }
       if (new Date(verificationToken.expires_at) < new Date()) {
         return res.status(400).json({ error: 'Verification token has expired' });
