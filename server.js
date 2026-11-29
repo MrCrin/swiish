@@ -21,6 +21,7 @@ const { execSync } = require('child_process');
 const sharp = require('sharp');
 const { normalizeMatrixUrl } = require('./matrix-url');
 const { SHORT_CODE_LENGTH, generateShortCode } = require('./short-code');
+const { isValidEmail } = require('./email-validation');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1062,7 +1063,10 @@ app.get('/api/demo/status', apiLimiter, (req, res) => {
 
 app.post('/api/setup/initialize', apiLimiter, csrfProtection, [
   body('organisationName').trim().isLength({ min: 1, max: 200 }).withMessage('Organisation name is required and must be less than 200 characters'),
-  body('adminEmail').isEmail({ allow_display_name: false, require_tld: false }).withMessage('Valid email required'),
+  body('adminEmail').custom((value) => {
+    if (isValidEmail(value)) return true;
+    throw new Error('Valid email required');
+  }),
   body('adminPassword').isLength({ min: 8 }).withMessage('Password must be at least 8 characters')
 ], handleValidationErrors, async (req, res, next) => {
   // Only allow setup if no users exist
@@ -1165,10 +1169,7 @@ app.post('/api/setup/initialize', apiLimiter, csrfProtection, [
 // Login
 app.post('/api/login', loginLimiter, [
   body('email').custom((value) => {
-    // Allow localhost emails for development
-    if (value && (validator.isEmail(value) || /^[^\s@]+@localhost(\.[^\s@]+)?$/.test(value))) {
-      return true;
-    }
+    if (isValidEmail(value)) return true;
     throw new Error('Valid email required');
   }),
   body('password').notEmpty().withMessage('Password is required')
@@ -2705,7 +2706,10 @@ app.get('/api/admin/users', requireAuth, requireRole('owner'), apiLimiter, (req,
 
 // POST Create User (Manual creation by owner)
 app.post('/api/admin/users', requireAuth, requireRole('owner'), apiLimiter, csrfProtection, [
-  body('email').isEmail({ allow_display_name: false, require_tld: false }).withMessage('Valid email required'),
+  body('email').custom((value) => {
+    if (isValidEmail(value)) return true;
+    throw new Error('Valid email required');
+  }),
   body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
   body('role').isIn(['owner', 'member']).withMessage('Role must be owner or member')
 ], handleValidationErrors, async (req, res, next) => {
@@ -2912,7 +2916,10 @@ app.delete('/api/admin/users/:userId', requireAuth, requireRole('owner'), apiLim
 
 // POST Create and Send Invitation
 app.post('/api/admin/invitations', requireAuth, requireRole('owner'), apiLimiter, csrfProtection, [
-  body('email').isEmail().withMessage('Valid email required'),
+  body('email').custom((value) => {
+    if (isValidEmail(value)) return true;
+    throw new Error('Valid email required');
+  }),
   body('role').isIn(['owner', 'member']).withMessage('Role must be owner or member')
 ], handleValidationErrors, async (req, res, next) => {
   if (!req.user.organisationId) {
@@ -3381,7 +3388,10 @@ app.post('/api/admin/invitations/:invitationId/retry', requireAuth, requireRole(
 
 // POST Forgot Password (Request password reset)
 app.post('/api/auth/forgot-password', apiLimiter, [
-  body('email').isEmail().withMessage('Valid email required')
+  body('email').custom((value) => {
+    if (isValidEmail(value)) return true;
+    throw new Error('Valid email required');
+  })
 ], handleValidationErrors, async (req, res, next) => {
   const { email } = req.body;
   const emailLower = email.toLowerCase();
@@ -3630,7 +3640,10 @@ app.get('/api/auth/verify-email/:token', publicReadLimiter, [
         return res.status(400).json({ error: 'Invalid or expired verification token' });
       }
       if (verificationToken.verified_at) {
-        return res.status(400).json({ error: 'Email has already been verified' });
+        // Verification links are commonly opened more than once (refreshes, link
+        // scanners, or StrictMode double effects). Treat that as success so the
+        // landing page does not show an error for an already-verified address.
+        return res.json({ success: true, message: 'Email is already verified' });
       }
       if (new Date(verificationToken.expires_at) < new Date()) {
         return res.status(400).json({ error: 'Verification token has expired' });
