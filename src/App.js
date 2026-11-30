@@ -635,6 +635,14 @@ function VersionBadge() {
       >
         {versionDisplay}
       </a>
+      <a
+        href="https://www.paypal.com/donate/?hosted_button_id=GVQ67P3W4JVV2"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="ml-2 text-xs text-text-secondary dark:text-text-secondary-dark hover:underline"
+      >
+        Donate
+      </a>
     </div>
   );
 }
