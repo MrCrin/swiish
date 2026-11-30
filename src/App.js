@@ -1990,7 +1990,10 @@ const [settings, setSettings] = useState({
         </>
       )}
       {view === 'admin-forgot-password' && (
-        <ForgotPasswordView apiCall={apiCall} showAlert={showAlert} />
+        <>
+          <ForgotPasswordView apiCall={apiCall} showAlert={showAlert} />
+          <Modal isOpen={modal.isOpen} onClose={closeModal} type={modal.type} title={modal.title} message={modal.message} onConfirm={modal.onConfirm} confirmText={modal.confirmText} cancelText={modal.cancelText} />
+        </>
       )}
       {view === 'admin-reset-password' && (
         <ResetPasswordView apiCall={apiCall} showAlert={showAlert} />
@@ -1999,11 +2002,14 @@ const [settings, setSettings] = useState({
         <VerifyEmailView apiCall={apiCall} />
       )}
       {view === 'account-settings' && (
-        <AccountSettingsView
-          apiCall={apiCall}
-          onBack={() => { navigate('/people'); fetchCardList(); }}
-          showAlert={showAlert}
-        />
+        <>
+          <AccountSettingsView
+            apiCall={apiCall}
+            onBack={() => { navigate('/people'); fetchCardList(); }}
+            showAlert={showAlert}
+          />
+          <Modal isOpen={modal.isOpen} onClose={closeModal} type={modal.type} title={modal.title} message={modal.message} onConfirm={modal.onConfirm} confirmText={modal.confirmText} cancelText={modal.cancelText} />
+        </>
       )}
       {view === 'admin-dashboard' && (
         <>
