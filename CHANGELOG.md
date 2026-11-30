@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Consistent Email Validation**: Admin setup and manual user creation now use the same email validator as login, invitations and password reset, so an address can no longer be accepted at account creation and then rejected at login. Localhost addresses remain allowed for development. Fixes #36.
 - **Preview Font Actually Ships**: The bundled Atkinson Hyperlegible files were saved GitHub HTML pages rather than fonts, so the preview image silently fell back to a default font. They are now the real TTFs from the Braille Institute release, with the SIL OFL 1.1 licence alongside them, and the Docker image copies them into fontconfig's TrueType directory. Resolves #66.
-- **Authentication Route Handling**: Password reset and email verification routes no longer trigger public-card fetches; password-reset errors and account password-change confirmations are shown in dialogs.
+- **Authentication Route Handling**: Password reset and email verification routes no longer trigger public-card fetches; password-reset errors and account password-change confirmations are shown in dialogs. Account actions wait for CSRF protection to be ready before submitting.
 - **Docker Startup**: The production image includes the shared email validation module required by the server.
 
 ## [0.8.0] - 2026-11-21

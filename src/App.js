@@ -669,6 +669,8 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [userRole, setUserRole] = useState(null); // 'owner' or 'member'
   const [csrfToken, setCsrfToken] = useState('');
+  const [csrfStatus, setCsrfStatus] = useState('idle');
+  const csrfRequestRef = useRef(null);
   const [error, setError] = useState('');
   const [modal, setModal] = useState({ isOpen: false, type: 'info', title: '', message: '', onConfirm: null, onClose: null, confirmText: 'OK', cancelText: 'Cancel' });
   const [createCardModal, setCreateCardModal] = useState({ isOpen: false, slug: '', userId: null });
@@ -838,19 +840,35 @@ const [settings, setSettings] = useState({
   theme_colors: THEME_PRESETS.swiish
   });
 
-  // Fetch CSRF token
-  const fetchCsrfToken = async () => {
-    try {
-      const res = await fetch(`${API_ENDPOINT}/csrf-token`, {
-        credentials: 'include'
-      });
-      if (res.ok) {
+  // Share an in-flight request so concurrent callers cannot race CSRF cookies.
+  const fetchCsrfToken = () => {
+    if (csrfRequestRef.current) return csrfRequestRef.current;
+
+    setCsrfStatus('loading');
+    const request = (async () => {
+      try {
+        const res = await fetch(`${API_ENDPOINT}/csrf-token`, {
+          credentials: 'include'
+        });
+        if (!res.ok) throw new Error(`CSRF token request failed (${res.status})`);
         const data = await res.json();
+        if (typeof data.csrfToken !== 'string' || !data.csrfToken.trim()) {
+          throw new Error('Invalid CSRF token response');
+        }
         setCsrfToken(data.csrfToken);
+        setCsrfStatus('ready');
+        return data.csrfToken;
+      } catch (e) {
+        console.error('Failed to fetch CSRF token:', e);
+        setCsrfStatus('error');
+        return null;
       }
-    } catch (e) {
-      console.error('Failed to fetch CSRF token:', e);
-    }
+    })();
+
+    csrfRequestRef.current = request.finally(() => {
+      csrfRequestRef.current = null;
+    });
+    return csrfRequestRef.current;
   };
 
   // Helper function to make authenticated API calls
@@ -2005,6 +2023,9 @@ const [settings, setSettings] = useState({
         <>
           <AccountSettingsView
             apiCall={apiCall}
+            csrfReady={csrfStatus === 'ready' && Boolean(csrfToken)}
+            csrfStatus={csrfStatus}
+            onRetryCsrf={fetchCsrfToken}
             onBack={() => { navigate('/people'); fetchCardList(); }}
             showAlert={showAlert}
           />
@@ -5249,7 +5270,7 @@ function VerifyEmailView({ apiCall }) {
   );
 }
 
-function AccountSettingsView({ apiCall, onBack, showAlert }) {
+function AccountSettingsView({ apiCall, csrfReady, csrfStatus, onRetryCsrf, onBack, showAlert }) {
   const [email, setEmail] = useState('');
   const [emailVerified, setEmailVerified] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -5286,6 +5307,7 @@ function AccountSettingsView({ apiCall, onBack, showAlert }) {
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
+    if (!csrfReady || isSavingPassword) return;
     setPasswordError(null);
 
     if (!currentPassword) {
@@ -5324,7 +5346,7 @@ function AccountSettingsView({ apiCall, onBack, showAlert }) {
   };
 
   const handleResendVerification = async () => {
-    if (isResending) return;
+    if (!csrfReady || isResending) return;
     setIsResending(true);
     setResendMessage(null);
     try {
@@ -5355,6 +5377,23 @@ function AccountSettingsView({ apiCall, onBack, showAlert }) {
 
       <div className="flex-1 p-6">
         <div className="max-w-lg mx-auto space-y-6">
+          {!csrfReady && (
+            <div
+              role={csrfStatus === 'error' ? 'alert' : 'status'}
+              className="bg-card dark:bg-card-dark rounded-card p-4 border border-border dark:border-border-dark text-sm text-text-secondary dark:text-text-secondary-dark"
+            >
+              {csrfStatus === 'error' ? (
+                <>
+                  <p>Unable to load the security token. Retry before making changes.</p>
+                  <button type="button" onClick={onRetryCsrf} className="mt-2 font-medium underline">
+                    Retry loading security token
+                  </button>
+                </>
+              ) : (
+                <p>Loading security token...</p>
+              )}
+            </div>
+          )}
           {/* Email / verification */}
           <div className="bg-card dark:bg-card-dark rounded-card p-6 border border-border dark:border-border-dark shadow-sm">
             <h2 className="text-base font-semibold text-text-primary dark:text-text-primary-dark mb-4 flex items-center gap-2"><Mail className="w-4 h-4" /> Email Address</h2>
@@ -5378,7 +5417,7 @@ function AccountSettingsView({ apiCall, onBack, showAlert }) {
                     <button
                       type="button"
                       onClick={handleResendVerification}
-                      disabled={isResending}
+                      disabled={isResending || !csrfReady}
                       className="px-4 py-2 rounded-button text-sm font-medium bg-card dark:bg-card-dark border border-border dark:border-border-dark hover:bg-surface dark:hover:bg-surface-dark text-text-primary dark:text-text-primary-dark transition-colors disabled:opacity-50 flex items-center gap-2"
                     >
                       {isResending && <RefreshCw className="w-4 h-4 animate-spin" />}
@@ -5429,7 +5468,7 @@ function AccountSettingsView({ apiCall, onBack, showAlert }) {
               {passwordError && <div className="flex items-center gap-2 text-error-text dark:text-error-text-dark text-sm"><AlertCircle className="w-4 h-4" />{passwordError}</div>}
               <button
                 type="submit"
-                disabled={isSavingPassword}
+                disabled={isSavingPassword || !csrfReady}
                 className="px-5 py-2 bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark rounded-full text-sm font-bold flex items-center gap-2 hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors disabled:opacity-50"
               >
                 {isSavingPassword && <RefreshCw className="w-4 h-4 animate-spin" />}
