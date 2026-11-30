@@ -4,7 +4,7 @@ Swiish is an open-source, self-hostable platform for digital business cards. My 
 
 ## Code of Conduct
 
-To ensure that Swiish is a welcoming and inclusive project for everyone. By participating, you agree to:
+To keep Swiish welcoming and inclusive, participants agree to:
 
 *   Be respectful and kind to others.
 *   Use welcoming and inclusive language.
@@ -64,8 +64,8 @@ You can also include a commit body with more details if needed - but don't feel 
 1.  Fork the repository.
 2.  Clone your fork: `git clone https://github.com/your-username/swiish.git`
 3.  Install dependencies: `npm install`
-4.  Set up your environment: `cp .env.example .env`
-5.  Run the development server: `npm run dev`
+4.  Set up your environment: `cp .env.example .env`, set a `JWT_SECRET`, and use `APP_URL=http://localhost:3000` for the local server.
+5.  Run the full-stack development server: `npm run dev`
 
 ## Pull Request Process
 
@@ -82,9 +82,15 @@ You can also include a commit body with more details if needed - but don't feel 
 *   **Backend**: Keep logic in [`server.js`](server.js) or appropriate modules if we start breaking it out.
 *   **Database**: Use migrations for any schema changes (`npm run migrate`).
 
-## Future: Testing
+## Testing
 
-We don't have a comprehensive test suite yet, but we're looking to add one. If you're interested in helping set up a testing framework (like Vitest or Jest), please open an issue to discuss!
+Run the existing Node.js unit tests after installing dependencies:
+
+```bash
+node --test tests/*.test.js
+```
+
+These cover email validation, Matrix links, and short codes; they are not a comprehensive integration suite. `node scripts/test-preview-security.js` is a separate, server-dependent preview check (`BASE_URL` defaults to `http://localhost:3000`) and includes manual checks.
 
 ---
 
