@@ -635,6 +635,14 @@ function VersionBadge() {
       >
         {versionDisplay}
       </a>
+      <a
+        href="https://www.paypal.com/donate/?hosted_button_id=GVQ67P3W4JVV2"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="ml-2 text-xs text-text-secondary dark:text-text-secondary-dark hover:underline"
+      >
+        Donate
+      </a>
     </div>
   );
 }
@@ -647,9 +655,9 @@ export default function App() {
     // Initialize view based on current path - don't default to 'loading' for public routes
     const initialPath = typeof window !== 'undefined' ? window.location.pathname : '';
     const pathParts = initialPath.substring(1).split('/').filter(p => p);
-    const isShortCode = pathParts.length === 1 && /^[a-zA-Z0-9]{7}$/.test(pathParts[0]);
-    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1];
-    const isPublicRoute = isShortCode || isOrgScoped || (pathParts.length === 1 && pathParts[0] && !initialPath.startsWith('/people') && !initialPath.startsWith('/login') && !initialPath.startsWith('/setup') && !initialPath.startsWith('/settings') && !initialPath.startsWith('/users') && !initialPath.startsWith('/cards') && initialPath !== '/');
+    const isShortCode = pathParts.length === 1 && /^[a-zA-Z0-9]{7}$/.test(pathParts[0]) && pathParts[0] !== 'account';
+    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1] && !initialPath.startsWith('/reset-password/') && !initialPath.startsWith('/verify-email/');
+    const isPublicRoute = isShortCode || isOrgScoped || (pathParts.length === 1 && pathParts[0] && !initialPath.startsWith('/people') && !initialPath.startsWith('/login') && !initialPath.startsWith('/setup') && !initialPath.startsWith('/settings') && !initialPath.startsWith('/users') && !initialPath.startsWith('/cards') && initialPath !== '/forgot-password' && !initialPath.startsWith('/reset-password/') && !initialPath.startsWith('/verify-email/') && initialPath !== '/account' && initialPath !== '/');
     return isPublicRoute ? 'public-loading' : 'loading';
   }); 
   const [data, setData] = useState(() => getDefaultTemplate(null));
@@ -661,6 +669,8 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [userRole, setUserRole] = useState(null); // 'owner' or 'member'
   const [csrfToken, setCsrfToken] = useState('');
+  const [csrfStatus, setCsrfStatus] = useState('idle');
+  const csrfRequestRef = useRef(null);
   const [error, setError] = useState('');
   const [modal, setModal] = useState({ isOpen: false, type: 'info', title: '', message: '', onConfirm: null, onClose: null, confirmText: 'OK', cancelText: 'Cancel' });
   const [createCardModal, setCreateCardModal] = useState({ isOpen: false, slug: '', userId: null });
@@ -830,19 +840,35 @@ const [settings, setSettings] = useState({
   theme_colors: THEME_PRESETS.swiish
   });
 
-  // Fetch CSRF token
-  const fetchCsrfToken = async () => {
-    try {
-      const res = await fetch(`${API_ENDPOINT}/csrf-token`, {
-        credentials: 'include'
-      });
-      if (res.ok) {
+  // Share an in-flight request so concurrent callers cannot race CSRF cookies.
+  const fetchCsrfToken = () => {
+    if (csrfRequestRef.current) return csrfRequestRef.current;
+
+    setCsrfStatus('loading');
+    const request = (async () => {
+      try {
+        const res = await fetch(`${API_ENDPOINT}/csrf-token`, {
+          credentials: 'include'
+        });
+        if (!res.ok) throw new Error(`CSRF token request failed (${res.status})`);
         const data = await res.json();
+        if (typeof data.csrfToken !== 'string' || !data.csrfToken.trim()) {
+          throw new Error('Invalid CSRF token response');
+        }
         setCsrfToken(data.csrfToken);
+        setCsrfStatus('ready');
+        return data.csrfToken;
+      } catch (e) {
+        console.error('Failed to fetch CSRF token:', e);
+        setCsrfStatus('error');
+        return null;
       }
-    } catch (e) {
-      console.error('Failed to fetch CSRF token:', e);
-    }
+    })();
+
+    csrfRequestRef.current = request.finally(() => {
+      csrfRequestRef.current = null;
+    });
+    return csrfRequestRef.current;
   };
 
   // Helper function to make authenticated API calls
@@ -919,9 +945,9 @@ const [settings, setSettings] = useState({
     // This prevents duplicate fetches
     // Public routes: /:orgSlug/:cardSlug or /:slug (short code or legacy)
     const pathParts = path.substring(1).split('/').filter(p => p);
-    const isShortCode = pathParts.length === 1 && /^[a-zA-Z0-9]{7}$/.test(pathParts[0]);
-    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1];
-    const isPublicRoute = isShortCode || isOrgScoped || (pathParts.length === 1 && pathParts[0] && !path.startsWith('/people') && !path.startsWith('/login') && !path.startsWith('/setup') && !path.startsWith('/settings') && !path.startsWith('/users') && !path.startsWith('/cards') && path !== '/');
+    const isShortCode = pathParts.length === 1 && /^[a-zA-Z0-9]{7}$/.test(pathParts[0]) && pathParts[0] !== 'account';
+    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1] && !path.startsWith('/reset-password/') && !path.startsWith('/verify-email/');
+    const isPublicRoute = isShortCode || isOrgScoped || (pathParts.length === 1 && pathParts[0] && !path.startsWith('/people') && !path.startsWith('/login') && !path.startsWith('/setup') && !path.startsWith('/settings') && !path.startsWith('/users') && !path.startsWith('/cards') && path !== '/forgot-password' && !path.startsWith('/reset-password/') && !path.startsWith('/verify-email/') && path !== '/account' && path !== '/');
     
     if (isPublicRoute) {
       // Don't interfere with public card routes - let PublicCardRoute handle it
@@ -974,6 +1000,30 @@ const [settings, setSettings] = useState({
         // Not authenticated, show login page
         setView('admin-login');
         document.title = "Admin Login";
+      });
+    } else if (path === '/forgot-password') {
+      // Request a password reset email. No session is required.
+      fetchCsrfToken();
+      setView('admin-forgot-password');
+      document.title = "Forgot Password";
+    } else if (path.startsWith('/reset-password/')) {
+      // Reset form, reached from the link in the password reset email.
+      fetchCsrfToken();
+      setView('admin-reset-password');
+      document.title = "Reset Password";
+    } else if (path.startsWith('/verify-email/')) {
+      // Verification landing page, reached from the link in the verification email.
+      setView('admin-verify-email');
+      document.title = "Verify Email";
+    } else if (path === '/account') {
+      setView('account-settings');
+      fetchCsrfToken();
+      checkAuth().then((authResult) => {
+        if (!authResult.isAuthenticated) {
+          navigate('/login', { replace: true });
+        }
+      }).catch(() => {
+        navigate('/login', { replace: true });
       });
     } else if (path === '/settings') {
       setView('admin-settings');
@@ -1936,6 +1986,15 @@ const [settings, setSettings] = useState({
                 {error && <div className="flex items-center gap-2 text-error-text dark:text-error-text-dark text-sm">{error}</div>}
                 <button type="submit" className="w-full py-3.5 rounded-full bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark font-bold hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors">Login</button>
               </form>
+              <div className="text-center mt-4">
+                <button
+                  type="button"
+                  onClick={() => navigate('/forgot-password')}
+                  className="text-sm text-text-secondary dark:text-text-secondary-dark hover:text-text-primary dark:hover:text-text-primary-dark underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
             <div className="text-center mt-8 group relative z-10">
               <div className="flex justify-center">
                 <img src="/graphics/Swiish_Logo.svg" alt="Swiish" className="h-4 w-auto dark:hidden swiish-logo" />
@@ -1945,6 +2004,31 @@ const [settings, setSettings] = useState({
             </div>
           </div>
           <VersionBadge />
+          <Modal isOpen={modal.isOpen} onClose={closeModal} type={modal.type} title={modal.title} message={modal.message} onConfirm={modal.onConfirm} confirmText={modal.confirmText} cancelText={modal.cancelText} />
+        </>
+      )}
+      {view === 'admin-forgot-password' && (
+        <>
+          <ForgotPasswordView apiCall={apiCall} showAlert={showAlert} />
+          <Modal isOpen={modal.isOpen} onClose={closeModal} type={modal.type} title={modal.title} message={modal.message} onConfirm={modal.onConfirm} confirmText={modal.confirmText} cancelText={modal.cancelText} />
+        </>
+      )}
+      {view === 'admin-reset-password' && (
+        <ResetPasswordView apiCall={apiCall} showAlert={showAlert} />
+      )}
+      {view === 'admin-verify-email' && (
+        <VerifyEmailView apiCall={apiCall} />
+      )}
+      {view === 'account-settings' && (
+        <>
+          <AccountSettingsView
+            apiCall={apiCall}
+            csrfReady={csrfStatus === 'ready' && Boolean(csrfToken)}
+            csrfStatus={csrfStatus}
+            onRetryCsrf={fetchCsrfToken}
+            onBack={() => { navigate('/people'); fetchCardList(); }}
+            showAlert={showAlert}
+          />
           <Modal isOpen={modal.isOpen} onClose={closeModal} type={modal.type} title={modal.title} message={modal.message} onConfirm={modal.onConfirm} confirmText={modal.confirmText} cancelText={modal.cancelText} />
         </>
       )}
@@ -1963,6 +2047,7 @@ const [settings, setSettings] = useState({
                    {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                  </button>
                  <button onClick={handleLogout} className="px-3 py-2 md:px-4 md:py-3 rounded-full font-medium text-text-muted dark:text-text-muted-dark bg-card dark:bg-card-dark border border-border dark:border-border-dark hover:bg-surface dark:hover:bg-surface-dark transition-colors whitespace-nowrap text-sm md:text-base">Logout</button>
+                 <button onClick={() => navigate('/account')} className="px-3 py-2 md:px-4 md:py-3 rounded-full font-medium text-text-secondary dark:text-text-secondary-dark bg-card dark:bg-card-dark border border-border dark:border-border-dark hover:bg-surface dark:hover:bg-surface-dark transition-colors whitespace-nowrap text-sm md:text-base">Account</button>
                  {userRole === 'owner' && (
                    <button onClick={() => navigate('/settings')} className="px-3 py-2 md:px-4 md:py-3 rounded-full font-medium text-text-secondary dark:text-text-secondary-dark bg-card dark:bg-card-dark border border-border dark:border-border-dark hover:bg-surface dark:hover:bg-surface-dark transition-colors whitespace-nowrap flex items-center gap-2 text-sm md:text-base">
                      <Settings className="w-4 h-4" /> <span className="hidden sm:inline">Organisation</span><span className="sm:hidden">Org</span>
@@ -2308,6 +2393,12 @@ const [settings, setSettings] = useState({
                 <Plus className="w-4 h-4" /> Create Card
               </button>
               <button
+                onClick={() => navigate('/account')}
+                className="w-full mt-3 px-4 py-2 bg-surface dark:bg-surface-dark text-text-primary dark:text-text-secondary-dark rounded-button font-medium hover:bg-surface dark:hover:bg-surface-dark"
+              >
+                Account Settings
+              </button>
+              <button
                 onClick={handleLogout}
                 className="w-full mt-3 px-4 py-2 bg-surface dark:bg-surface-dark text-text-primary dark:text-text-secondary-dark rounded-button font-medium hover:bg-surface dark:hover:bg-surface-dark"
               >
@@ -2348,6 +2439,7 @@ const [settings, setSettings] = useState({
             isSaving={isSaving}
             isSuccess={isSuccess}
             onLogout={userRole === 'member' ? handleLogout : undefined}
+            onAccount={() => navigate('/account')}
           />
           <VersionBadge />
           <Modal isOpen={modal.isOpen} onClose={closeModal} type={modal.type} title={modal.title} message={modal.message} onConfirm={modal.onConfirm} confirmText={modal.confirmText} cancelText={modal.cancelText} />
@@ -2392,6 +2484,10 @@ const [settings, setSettings] = useState({
         {/* Admin routes - must come before public routes to prevent matching */}
         <Route path="/login" element={renderAdminViews()} />
         <Route path="/setup" element={renderAdminViews()} />
+        <Route path="/forgot-password" element={renderAdminViews()} />
+        <Route path="/reset-password/:token" element={renderAdminViews()} />
+        <Route path="/verify-email/:token" element={renderAdminViews()} />
+        <Route path="/account" element={renderAdminViews()} />
         <Route path="/people/edit/:slug" element={renderAdminViews()} />
         <Route path="/people" element={renderAdminViews()} />
         <Route path="/settings" element={renderAdminViews()} />
@@ -2473,8 +2569,8 @@ function PublicCardRoute({ view, isPublicLoading, error, data, settings, darkMod
     
     // Parse route to determine fetch strategy
     const pathParts = path.substring(1).split('/').filter(p => p);
-    const isShortCode = pathParts.length === 1 && /^[a-zA-Z0-9]{7}$/.test(pathParts[0]);
-    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1];
+    const isShortCode = pathParts.length === 1 && /^[a-zA-Z0-9]{7}$/.test(pathParts[0]) && pathParts[0] !== 'account';
+    const isOrgScoped = pathParts.length === 2 && pathParts[0] && pathParts[1] && !path.startsWith('/reset-password/') && !path.startsWith('/verify-email/');
     const isLegacy = pathParts.length === 1 && !isShortCode;
     
     // Mark this path as being fetched BEFORE calling fetch (prevents race conditions)
@@ -3342,7 +3438,7 @@ function SortableLinkItem({ link, children }) {
   return children({ setNodeRef, style, attributes, listeners });
 }
 
-function EditorView({ data, setData, onBack, onSave, slug, settings, csrfToken, showAlert, darkMode, toggleDarkMode, isSaving, isSuccess, onLogout }) {
+function EditorView({ data, setData, onBack, onSave, slug, settings, csrfToken, showAlert, darkMode, toggleDarkMode, isSaving, isSuccess, onLogout, onAccount }) {
   const [activeTab, setActiveTab] = useState('details');
   const [isUploading, setIsUploading] = useState(false);
   const sensors = useSensors(
@@ -3451,6 +3547,14 @@ function EditorView({ data, setData, onBack, onSave, slug, settings, csrfToken, 
              </div>
           </div>
           <div className="flex items-center gap-2">
+            {onAccount && (
+              <button
+                onClick={onAccount}
+                className="px-4 py-2 rounded-full text-sm font-medium text-text-muted dark:text-text-muted-dark bg-card dark:bg-card-dark border border-border dark:border-border-dark hover:bg-surface dark:hover:bg-surface-dark transition-colors"
+              >
+                Account
+              </button>
+            )}
             {onLogout && (
               <button
                 onClick={onLogout}
@@ -4904,6 +5008,474 @@ function InvitationAcceptance({ apiCall, showAlert, API_ENDPOINT }) {
           <p className="text-xs text-text-muted dark:text-text-muted-dark text-center mt-4">
             By accepting this invitation, you agree to join the organization
           </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ForgotPasswordView({ apiCall, showAlert }) {
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSent, setIsSent] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const res = await apiCall(`${API_ENDPOINT}/auth/forgot-password`, {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setIsSent(true);
+      } else if (showAlert) {
+        showAlert(data.error || 'Failed to send password reset email', 'error');
+      }
+    } catch (err) {
+      if (showAlert) showAlert('Error sending password reset email', 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-surface dark:bg-main-dark flex items-center justify-center p-4">
+      <div className="bg-card dark:bg-card-dark max-w-sm w-full rounded-page shadow-xl p-8">
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-indigo-100 dark:bg-indigo-900/30 rounded-full flex items-center justify-center mx-auto mb-4 text-indigo-600 dark:text-indigo-400"><Lock className="w-8 h-8" /></div>
+          <h1 className="text-2xl font-bold text-text-primary dark:text-text-primary-dark">Forgot Password</h1>
+          <p className="text-sm text-text-muted dark:text-text-muted-dark mt-2">Enter your email address and we'll send you a link to reset your password.</p>
+        </div>
+        {isSent ? (
+          <div className="space-y-4">
+            <div className="flex items-start gap-2 text-sm text-text-secondary dark:text-text-secondary-dark bg-surface dark:bg-surface-dark p-4 rounded-input">
+              <Check className="w-4 h-4 mt-0.5 flex-shrink-0 text-green-500" />
+              <span>If an account exists with that email address, a password reset link has been sent. The link expires in 1 hour.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/login')}
+              className="w-full py-3.5 rounded-full bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark font-bold hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors"
+            >
+              Back to Login
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <input
+              type="email"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="Email"
+              autoComplete="email"
+              className="w-full px-5 py-3 rounded-input border border-border dark:border-border-dark bg-input-bg dark:bg-input-bg-dark text-text-primary dark:text-text-primary-dark focus:outline-none focus:ring-2 focus:ring-focus-ring dark:focus:ring-focus-ring-dark"
+              required
+              autoFocus
+            />
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-3.5 rounded-full bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark font-bold hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {isSubmitting && <RefreshCw className="w-4 h-4 animate-spin" />}
+              {isSubmitting ? 'Sending...' : 'Send Reset Link'}
+            </button>
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                className="text-sm text-text-secondary dark:text-text-secondary-dark hover:text-text-primary dark:hover:text-text-primary-dark underline"
+              >
+                Back to Login
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ResetPasswordView({ apiCall, showAlert }) {
+  const navigate = useNavigate();
+  const { token } = useParams();
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSuccess, setIsSuccess] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!password) {
+      setError('Password is required');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await apiCall(`${API_ENDPOINT}/auth/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({ token, password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setIsSuccess(true);
+      } else {
+        setError(data.error || 'Failed to reset password');
+      }
+    } catch (err) {
+      setError('Error resetting password');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-surface dark:bg-main-dark flex items-center justify-center p-4">
+      <div className="bg-card dark:bg-card-dark max-w-sm w-full rounded-page shadow-xl p-8">
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-indigo-100 dark:bg-indigo-900/30 rounded-full flex items-center justify-center mx-auto mb-4 text-indigo-600 dark:text-indigo-400"><Lock className="w-8 h-8" /></div>
+          <h1 className="text-2xl font-bold text-text-primary dark:text-text-primary-dark">Reset Password</h1>
+          <p className="text-sm text-text-muted dark:text-text-muted-dark mt-2">Choose a new password for your account.</p>
+        </div>
+        {isSuccess ? (
+          <div className="space-y-4">
+            <div className="flex items-start gap-2 text-sm text-text-secondary dark:text-text-secondary-dark bg-surface dark:bg-surface-dark p-4 rounded-input">
+              <Check className="w-4 h-4 mt-0.5 flex-shrink-0 text-green-500" />
+              <span>Your password has been reset successfully. You can now log in with your new password.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/login')}
+              className="w-full py-3.5 rounded-full bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark font-bold hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors"
+            >
+              Go to Login
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <input
+              type="password"
+              value={password}
+              onChange={e => { setPassword(e.target.value); setError(null); }}
+              placeholder="New password (min 8 characters)"
+              autoComplete="new-password"
+              className="w-full px-5 py-3 rounded-input border border-border dark:border-border-dark bg-input-bg dark:bg-input-bg-dark text-text-primary dark:text-text-primary-dark focus:outline-none focus:ring-2 focus:ring-focus-ring dark:focus:ring-focus-ring-dark"
+              required
+              minLength={8}
+              autoFocus
+            />
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={e => { setConfirmPassword(e.target.value); setError(null); }}
+              placeholder="Confirm new password"
+              autoComplete="new-password"
+              className="w-full px-5 py-3 rounded-input border border-border dark:border-border-dark bg-input-bg dark:bg-input-bg-dark text-text-primary dark:text-text-primary-dark focus:outline-none focus:ring-2 focus:ring-focus-ring dark:focus:ring-focus-ring-dark"
+              required
+              minLength={8}
+            />
+            {error && <div className="flex items-center gap-2 text-error-text dark:text-error-text-dark text-sm"><AlertCircle className="w-4 h-4" />{error}</div>}
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-3.5 rounded-full bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark font-bold hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {isSubmitting && <RefreshCw className="w-4 h-4 animate-spin" />}
+              {isSubmitting ? 'Resetting...' : 'Reset Password'}
+            </button>
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                className="text-sm text-text-secondary dark:text-text-secondary-dark hover:text-text-primary dark:hover:text-text-primary-dark underline"
+              >
+                Back to Login
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function VerifyEmailView({ apiCall }) {
+  const navigate = useNavigate();
+  const { token } = useParams();
+  const [status, setStatus] = useState('verifying');
+  const [message, setMessage] = useState('Verifying your email address...');
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const verify = async () => {
+      try {
+        const res = await apiCall(`${API_ENDPOINT}/auth/verify-email/${encodeURIComponent(token)}`);
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (res.ok) {
+          setStatus('success');
+          setMessage(data.message || 'Email verified successfully');
+        } else {
+          setStatus('error');
+          setMessage(data.error || 'Verification failed');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStatus('error');
+          setMessage('Error verifying email address');
+        }
+      }
+    };
+
+    verify();
+    return () => { cancelled = true; };
+  }, [token]);
+
+  return (
+    <div className="min-h-screen bg-surface dark:bg-main-dark flex items-center justify-center p-4">
+      <div className="bg-card dark:bg-card-dark max-w-sm w-full rounded-page shadow-xl p-8 text-center">
+        <div className="w-16 h-16 bg-indigo-100 dark:bg-indigo-900/30 rounded-full flex items-center justify-center mx-auto mb-4 text-indigo-600 dark:text-indigo-400">
+          {status === 'verifying' ? <RefreshCw className="w-8 h-8 animate-spin" /> : status === 'success' ? <Check className="w-8 h-8" /> : <AlertCircle className="w-8 h-8" />}
+        </div>
+        <h1 className="text-2xl font-bold text-text-primary dark:text-text-primary-dark mb-2">
+          {status === 'success' ? 'Email Verified' : status === 'error' ? 'Verification Failed' : 'Verify Email'}
+        </h1>
+        <p className={`text-sm mb-6 ${status === 'error' ? 'text-error-text dark:text-error-text-dark' : 'text-text-muted dark:text-text-muted-dark'}`}>{message}</p>
+        <button
+          type="button"
+          onClick={() => navigate('/login')}
+          className="w-full py-3.5 rounded-full bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark font-bold hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors"
+        >
+          Go to Login
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AccountSettingsView({ apiCall, csrfReady, csrfStatus, onRetryCsrf, onBack, showAlert }) {
+  const [email, setEmail] = useState('');
+  const [emailVerified, setEmailVerified] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState(null);
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadAccount = async () => {
+      try {
+        const res = await apiCall(`${API_ENDPOINT}/auth/me`);
+        if (res.ok) {
+          const data = await res.json();
+          if (cancelled) return;
+          setEmail(data.email || '');
+          setEmailVerified(Boolean(data.emailVerified));
+        }
+      } catch (err) {
+        console.error('Failed to load account details:', err);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    loadAccount();
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    if (!csrfReady || isSavingPassword) return;
+    setPasswordError(null);
+
+    if (!currentPassword) {
+      setPasswordError('Current password is required');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError('New password must be at least 8 characters');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match');
+      return;
+    }
+
+    setIsSavingPassword(true);
+    try {
+      const res = await apiCall(`${API_ENDPOINT}/auth/change-password`, {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        if (showAlert) showAlert(data.message || 'Password changed successfully', 'success');
+      } else {
+        setPasswordError(data.error || 'Failed to change password');
+      }
+    } catch (err) {
+      setPasswordError('Error changing password');
+    } finally {
+      setIsSavingPassword(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!csrfReady || isResending) return;
+    setIsResending(true);
+    setResendMessage(null);
+    try {
+      const res = await apiCall(`${API_ENDPOINT}/auth/send-verification`, {
+        method: 'POST'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setResendMessage({ type: 'success', text: data.message || 'Verification email sent' });
+      } else {
+        setResendMessage({ type: 'error', text: data.error || 'Failed to send verification email' });
+      }
+    } catch (err) {
+      setResendMessage({ type: 'error', text: 'Error sending verification email' });
+    } finally {
+      setIsResending(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-main dark:bg-main-dark bg-main-texture flex flex-col">
+      <div className="p-6 border-b border-border-subtle dark:border-border-dark flex items-center gap-4 bg-card dark:bg-card-dark">
+        <button onClick={onBack} className="p-2 hover:bg-surface dark:hover:bg-surface-dark rounded-full text-text-muted dark:text-text-muted-dark">
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <h1 className="text-xl font-bold text-text-primary dark:text-text-primary-dark">Account Settings</h1>
+      </div>
+
+      <div className="flex-1 p-6">
+        <div className="max-w-lg mx-auto space-y-6">
+          {!csrfReady && (
+            <div
+              role={csrfStatus === 'error' ? 'alert' : 'status'}
+              className="bg-card dark:bg-card-dark rounded-card p-4 border border-border dark:border-border-dark text-sm text-text-secondary dark:text-text-secondary-dark"
+            >
+              {csrfStatus === 'error' ? (
+                <>
+                  <p>Unable to load the security token. Retry before making changes.</p>
+                  <button type="button" onClick={onRetryCsrf} className="mt-2 font-medium underline">
+                    Retry loading security token
+                  </button>
+                </>
+              ) : (
+                <p>Loading security token...</p>
+              )}
+            </div>
+          )}
+          {/* Email / verification */}
+          <div className="bg-card dark:bg-card-dark rounded-card p-6 border border-border dark:border-border-dark shadow-sm">
+            <h2 className="text-base font-semibold text-text-primary dark:text-text-primary-dark mb-4 flex items-center gap-2"><Mail className="w-4 h-4" /> Email Address</h2>
+            {isLoading ? (
+              <p className="text-sm text-text-muted dark:text-text-muted-dark">Loading...</p>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-text-primary dark:text-text-primary-dark break-all">{email || 'Not available'}</span>
+                  {emailVerified === true && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-badge text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300">
+                      <Check className="w-3 h-3" /> Verified
+                    </span>
+                  )}
+                  {emailVerified === false && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-badge text-xs font-medium bg-surface dark:bg-surface-dark text-text-secondary dark:text-text-secondary-dark">Not verified</span>
+                  )}
+                </div>
+                {emailVerified === false && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={handleResendVerification}
+                      disabled={isResending || !csrfReady}
+                      className="px-4 py-2 rounded-button text-sm font-medium bg-card dark:bg-card-dark border border-border dark:border-border-dark hover:bg-surface dark:hover:bg-surface-dark text-text-primary dark:text-text-primary-dark transition-colors disabled:opacity-50 flex items-center gap-2"
+                    >
+                      {isResending && <RefreshCw className="w-4 h-4 animate-spin" />}
+                      {isResending ? 'Sending...' : 'Resend Verification Email'}
+                    </button>
+                    {resendMessage && (
+                      <p className={`text-sm mt-2 ${resendMessage.type === 'error' ? 'text-error-text dark:text-error-text-dark' : 'text-text-secondary dark:text-text-secondary-dark'}`}>{resendMessage.text}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Change password */}
+          <div className="bg-card dark:bg-card-dark rounded-card p-6 border border-border dark:border-border-dark shadow-sm">
+            <h2 className="text-base font-semibold text-text-primary dark:text-text-primary-dark mb-4 flex items-center gap-2"><Lock className="w-4 h-4" /> Change Password</h2>
+            <form onSubmit={handleChangePassword} className="space-y-4">
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={e => { setCurrentPassword(e.target.value); setPasswordError(null); }}
+                placeholder="Current password"
+                autoComplete="current-password"
+                className="w-full px-5 py-3 rounded-input border border-border dark:border-border-dark bg-input-bg dark:bg-input-bg-dark text-text-primary dark:text-text-primary-dark focus:outline-none focus:ring-2 focus:ring-focus-ring dark:focus:ring-focus-ring-dark"
+                required
+              />
+              <input
+                type="password"
+                value={newPassword}
+                onChange={e => { setNewPassword(e.target.value); setPasswordError(null); }}
+                placeholder="New password (min 8 characters)"
+                autoComplete="new-password"
+                className="w-full px-5 py-3 rounded-input border border-border dark:border-border-dark bg-input-bg dark:bg-input-bg-dark text-text-primary dark:text-text-primary-dark focus:outline-none focus:ring-2 focus:ring-focus-ring dark:focus:ring-focus-ring-dark"
+                required
+                minLength={8}
+              />
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={e => { setConfirmPassword(e.target.value); setPasswordError(null); }}
+                placeholder="Confirm new password"
+                autoComplete="new-password"
+                className="w-full px-5 py-3 rounded-input border border-border dark:border-border-dark bg-input-bg dark:bg-input-bg-dark text-text-primary dark:text-text-primary-dark focus:outline-none focus:ring-2 focus:ring-focus-ring dark:focus:ring-focus-ring-dark"
+                required
+                minLength={8}
+              />
+              {passwordError && <div className="flex items-center gap-2 text-error-text dark:text-error-text-dark text-sm"><AlertCircle className="w-4 h-4" />{passwordError}</div>}
+              <button
+                type="submit"
+                disabled={isSavingPassword || !csrfReady}
+                className="px-5 py-2 bg-confirm dark:bg-confirm-dark text-confirm-text dark:text-confirm-text-dark rounded-full text-sm font-bold flex items-center gap-2 hover:bg-confirm-hover dark:hover:bg-confirm-hover-dark transition-colors disabled:opacity-50"
+              >
+                {isSavingPassword && <RefreshCw className="w-4 h-4 animate-spin" />}
+                {isSavingPassword ? 'Saving...' : 'Change Password'}
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     </div>

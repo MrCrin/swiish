@@ -30,10 +30,10 @@ COPY fonts/ ./fonts
 
 # Install fonts for SVG text rendering in preview images
 # Atkinson Hyperlegible font for improved accessibility (used in preview generation)
-# Fonts are embedded in the project for reliability
+# Fonts are embedded in the project for reliability (see fonts/OFL.txt for licensing)
 RUN apk add --no-cache fontconfig \
-    && mkdir -p /usr/share/fonts/opentype \
-    && cp ./fonts/*.otf /usr/share/fonts/opentype/ \
+    && mkdir -p /usr/share/fonts/truetype/atkinson-hyperlegible \
+    && cp ./fonts/*.ttf /usr/share/fonts/truetype/atkinson-hyperlegible/ \
     && fc-cache -f /usr/share/fonts/
 
 COPY --from=build /app/build ./build
@@ -43,6 +43,7 @@ RUN npm install --production
 COPY server.js .
 COPY matrix-url.js .
 COPY short-code.js .
+COPY email-validation.js .
 COPY database.json .
 COPY migrations/ ./migrations/
 
